@@ -1,0 +1,338 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum OutboxStatus {
+  PENDING
+  PUBLISHED
+  FAILED
+}
+
+enum SecurityScanStatus {
+  QUEUED
+  RUNNING
+  FETCH_COMPLETE
+  COMPLETED
+  FAILED
+}
+
+enum ScanPrefixStatus {
+  PENDING
+  COMPLETE
+  FAILED
+}
+
+enum PurchaseStatus {
+  PENDING
+  SUCCESS
+  FAILED
+  CANCELLED
+  REFUNDED
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  EXPIRED
+  CANCELLED
+}
+
+enum PaymentProvider {
+  MOCK
+  RAZORPAY
+}
+
+enum CreditTransactionType {
+  CREDIT
+  DEBIT
+}
+
+model User {
+  id                    String              @id @default(cuid())
+  email                 String              @unique
+  passwordHash          String
+  autoLockMinutes       Int                 @default(5)
+  clipboardClearSeconds Int                 @default(30)
+  sessions              Session[]
+  vault                 Vault?
+  auditLogs             AuditLog[]
+  securityScans         SecurityScan[]
+  notifications         Notification[]
+  purchases             Purchase[]
+  subscriptions         Subscription[]
+  creditBalance         CreditBalance?
+  creditTransactions    CreditTransaction[]
+  idempotencyRecords    IdempotencyRecord[]
+  createdAt             DateTime            @default(now())
+  updatedAt             DateTime            @updatedAt
+}
+
+model Session {
+  id               String    @id @default(cuid())
+  userId           String
+  refreshTokenHash String
+  expiresAt        DateTime
+  revokedAt        DateTime?
+  lastActiveAt     DateTime  @default(now())
+  userAgent        String?
+  ipAddress        String?
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt        DateTime  @default(now())
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model Vault {
+  id                String      @id @default(cuid())
+  userId            String      @unique
+  encryptedVaultKey String      @db.Text
+  vaultKeyIv        String
+  kdfSalt           String
+  kdfIterations     Int         @default(310000)
+  items             VaultItem[]
+  user              User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
+}
+
+model VaultItem {
+  id               String             @id @default(cuid())
+  vaultId          String
+  encryptedPayload String             @db.Text
+  iv               String
+  version          Int                @default(1)
+  deletedAt        DateTime?
+  vault            Vault              @relation(fields: [vaultId], references: [id], onDelete: Cascade)
+  versions         VaultItemVersion[]
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+
+  @@index([vaultId, deletedAt])
+}
+
+model VaultItemVersion {
+  id               String    @id @default(cuid())
+  vaultItemId      String
+  encryptedPayload String    @db.Text
+  iv               String
+  version          Int
+  vaultItem        VaultItem @relation(fields: [vaultItemId], references: [id], onDelete: Cascade)
+  createdAt        DateTime  @default(now())
+
+  @@unique([vaultItemId, version])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String
+  action     String
+  entityType String
+  entityId   String?
+  metadata   Json?
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now())
+
+  @@index([userId, createdAt])
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  type      String
+  title     String
+  message   String
+  readAt    DateTime?
+  metadata  Json?
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+}
+
+model SecurityScan {
+  id                   String             @id @default(cuid())
+  userId               String
+  status               SecurityScanStatus @default(QUEUED)
+  requestedPrefixCount Int
+  completedPrefixCount Int                @default(0)
+  weakCount            Int?
+  reusedCount          Int?
+  oldCount             Int?
+  compromisedCount     Int?
+  score                Int?
+  compromisedItemIds   Json?
+  failureReason        String?
+  user                 User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  prefixes             SecurityScanPrefix[]
+  requestedAt          DateTime           @default(now())
+  startedAt            DateTime?
+  fetchedAt            DateTime?
+  completedAt          DateTime?
+
+  @@index([userId, requestedAt])
+  @@index([status, requestedAt])
+}
+
+model SecurityScanPrefix {
+  id         String           @id @default(cuid())
+  scanId     String
+  prefix     String
+  status     ScanPrefixStatus @default(PENDING)
+  resultText String?          @db.Text
+  attempts   Int              @default(0)
+  error      String?
+  scan       SecurityScan     @relation(fields: [scanId], references: [id], onDelete: Cascade)
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+
+  @@unique([scanId, prefix])
+  @@index([scanId, status])
+}
+
+model OutboxEvent {
+  id            String       @id @default(cuid())
+  eventType     String
+  aggregateType String
+  aggregateId   String
+  userId        String?
+  payload       Json
+  status        OutboxStatus @default(PENDING)
+  attempts      Int          @default(0)
+  availableAt   DateTime     @default(now())
+  lastError     String?
+  publishedAt   DateTime?
+  createdAt     DateTime     @default(now())
+
+  @@index([status, availableAt, createdAt])
+}
+
+model ProcessedEvent {
+  id          String   @id @default(cuid())
+  eventId     String
+  consumer    String
+  processedAt DateTime @default(now())
+
+  @@unique([eventId, consumer])
+}
+
+model Plan {
+  id           String         @id @default(cuid())
+  code         String         @unique
+  name         String
+  description  String[]
+  priceMinor   Int
+  currency     String         @default("INR")
+  credits      Int            @default(0)
+  isPopular    Boolean        @default(false)
+  displayOrder Int            @default(0)
+  active       Boolean        @default(true)
+  purchases    Purchase[]
+  subscriptions Subscription[]
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+}
+
+model Purchase {
+  id                  String           @id @default(cuid())
+  userId              String
+  planId              String
+  idempotencyKey      String
+  provider             PaymentProvider
+  providerOrderId     String?          @unique
+  providerPaymentId   String?
+  amountMinor         Int
+  currency            String
+  status              PurchaseStatus   @default(PENDING)
+  failureReason       String?
+  user                User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  plan                Plan             @relation(fields: [planId], references: [id])
+  subscription        Subscription?
+  creditTransactions  CreditTransaction[]
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
+
+  @@unique([userId, idempotencyKey])
+  @@index([userId, createdAt])
+}
+
+model Subscription {
+  id         String             @id @default(cuid())
+  userId     String
+  planId     String
+  purchaseId String             @unique
+  status     SubscriptionStatus @default(ACTIVE)
+  startedAt  DateTime           @default(now())
+  expiresAt  DateTime
+  user       User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  plan       Plan               @relation(fields: [planId], references: [id])
+  purchase   Purchase           @relation(fields: [purchaseId], references: [id])
+  createdAt  DateTime           @default(now())
+  updatedAt  DateTime           @updatedAt
+
+  @@index([userId, status])
+}
+
+model PaymentWebhookEvent {
+  id              String          @id @default(cuid())
+  provider        PaymentProvider
+  providerEventId String
+  eventType       String
+  signature       String?
+  payload         Json
+  processedAt     DateTime?
+  createdAt       DateTime        @default(now())
+
+  @@unique([provider, providerEventId])
+}
+
+model CreditBalance {
+  id             String   @id @default(cuid())
+  userId         String   @unique
+  totalCredits   Int      @default(0)
+  usedCredits    Int      @default(0)
+  remainingCredits Int    @default(0)
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+}
+
+model CreditTransaction {
+  id              String                @id @default(cuid())
+  userId          String
+  transactionType CreditTransactionType
+  amount          Int
+  balanceBefore   Int
+  balanceAfter    Int
+  referenceType   String
+  referenceId     String
+  purchaseId      String?
+  idempotencyKey  String?
+  user            User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  purchase        Purchase?              @relation(fields: [purchaseId], references: [id])
+  createdAt       DateTime               @default(now())
+
+  @@unique([userId, referenceType, referenceId, transactionType])
+  @@unique([userId, idempotencyKey])
+  @@index([userId, createdAt])
+}
+
+model IdempotencyRecord {
+  id           String   @id @default(cuid())
+  userId       String
+  scope        String
+  key          String
+  requestHash  String
+  responseCode Int?
+  responseBody Json?
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt    DateTime @default(now())
+  expiresAt    DateTime
+
+  @@unique([userId, scope, key])
+  @@index([expiresAt])
+}

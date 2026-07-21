@@ -1,0 +1,24 @@
+{
+  "name": "vaultly",
+  "private": true,
+  "version": "0.3.0",
+  "workspaces": [
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -n api,worker,web -c auto \"npm run start:dev -w @vaultly/api\" \"npm run worker:dev -w @vaultly/api\" \"npm run dev -w @vaultly/web\"",
+    "build": "npm run build -w @vaultly/api && npm run build -w @vaultly/web",
+    "lint": "npm run lint -w @vaultly/api && npm run lint -w @vaultly/web",
+    "db:generate": "npm run prisma:generate -w @vaultly/api",
+    "db:migrate": "npm run prisma:migrate -w @vaultly/api",
+    "db:studio": "npm run prisma:studio -w @vaultly/api",
+    "db:deploy": "npm run prisma:deploy -w @vaultly/api",
+    "test": "npm run test -w @vaultly/api && npm run test -w @vaultly/web"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1"
+  },
+  "engines": {
+    "node": ">=20.19.0"
+  }
+}

@@ -1,0 +1,3 @@
+const base=process.env.API_URL??'http://localhost:4000/api/v1';const token=process.env.ACCESS_TOKEN;if(!token)throw new Error('Set ACCESS_TOKEN');
+const requests=Array.from({length:20},(_,i)=>fetch(`${base}/credits/debits`,{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json','Idempotency-Key':`load-${Date.now()}-${i}`},body:JSON.stringify({amount:1,referenceType:'LOAD_TEST',referenceId:`${Date.now()}-${i}`})}).then(async r=>({status:r.status,body:await r.text()})));
+const results=await Promise.all(requests);console.table(results.reduce((a,r)=>(a[r.status]=(a[r.status]??0)+1,a),{}));
